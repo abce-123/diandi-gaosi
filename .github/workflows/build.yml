@@ -20,7 +20,7 @@ jobs:
           & $sdkmanager --licenses
           & $sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Patch hardcoded paths and Build APK
+      - name: Patch paths, generate javac_step.ps1, and Build APK
         shell: pwsh
         run: |
           $root = "$PWD"
@@ -36,7 +36,7 @@ jobs:
           Write-Host "JAR: $androidJar"
           Write-Host "JAVA: $javaHome"
 
-          # 使用 .Replace() 做字面量替换，彻底避免正则反斜杠转义陷阱
+          # 1. 替换 build.ps1 中的硬编码路径
           $content = Get-Content .\build.ps1 -Raw
           $content = $content.Replace('C:\Users\28928\WorkBuddy\2026-10-11-15-32-41\diandi-gaosi', $root)
           $content = $content.Replace('C:\Users\28928\AppData\Local\Android\Sdk', $sdk)
@@ -46,10 +46,60 @@ jobs:
 
           Set-Content .\build.ps1 -Value $content -Encoding UTF8
 
-          # 防止内部生成的 javac_step.ps1 仍残留旧路径：如果存在就先删掉，让 build.ps1 重新生成
-          $javacStep = ".\build\javac_step.ps1"
-          if (Test-Path $javacStep) { Remove-Item $javacStep -Force }
+          # 2. 核心修复：创建缺失的 javac_step.ps1 文件
+          $buildDir = Join-Path $root "build"
+          if (-not (Test-Path $buildDir)) {
+              New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
+          }
+          
+          $javacStepContent = @'
+          $ErrorActionPreference = "Stop"
+          $shell = Join-Path $root "app"
+          $build = Join-Path $root "build"
+          $javaHome = $env:JAVA_HOME
+          $env:PATH = "$javaHome\bin;" + $env:PATH
 
+          $srcDir = Join-Path $shell "src"
+          $genDir = Join-Path $build "gen"
+          $outDir = Join-Path $build "classes"
+          $rsp = Join-Path $build "javac_args.txt"
+          $log = Join-Path $build "javac.log"
+
+          $sources = @()
+          if (Test-Path $srcDir) {
+              $sources += Get-ChildItem $srcDir -Recurse -Filter *.java | ForEach-Object { $_.FullName }
+          }
+          if (Test-Path $genDir) {
+              $sources += Get-ChildItem $genDir -Recurse -Filter *.java | ForEach-Object { $_.FullName }
+          }
+
+          if ($sources.Count -eq 0) {
+              throw "javac: no source files found"
+          }
+
+          [System.IO.File]::WriteAllLines($rsp, @($sources | ForEach-Object { "`"$_`"" }), [System.Text.UTF8Encoding]::new($false))
+          $psInfo = New-Object System.Diagnostics.ProcessStartInfo
+          $psInfo.FileName = Join-Path $javaHome "bin\javac.exe"
+          $psInfo.Arguments = "@`"$rsp`""
+          $psInfo.RedirectStandardOutput = $true
+          $psInfo.RedirectStandardError = $true
+          $psInfo.UseShellExecute = $false
+          $psInfo.CreateNoWindow = $true
+
+          $proc = [System.Diagnostics.Process]::Start($psInfo)
+          $stdout = $proc.StandardOutput.ReadToEnd()
+          $stderr = $proc.StandardError.ReadToEnd()
+          $proc.WaitForExit()
+
+          [System.IO.File]::WriteAllText($log, $stdout + "`n" + $stderr, [System.Text.UTF8Encoding]::new($false))
+          if ($proc.ExitCode -ne 0) {
+              throw "javac failed with exit code $($proc.ExitCode)"
+          }
+          '@
+
+          Set-Content (Join-Path $buildDir "javac_step.ps1") -Value $javacStepContent -Encoding UTF8
+
+          # 3. 执行构建
           .\build.ps1 -Abi arm64-v8a
 
       - name: Upload APK
