@@ -46,7 +46,7 @@ jobs:
 
           Set-Content .\build.ps1 -Value $content -Encoding UTF8
 
-          # 2. 核心修复：创建缺失的 javac_step.ps1 文件
+          # 2. 核心修复：创建包含完整编译参数的 javac_step.ps1 文件
           $buildDir = Join-Path $root "build"
           if (-not (Test-Path $buildDir)) {
               New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
@@ -54,6 +54,7 @@ jobs:
           
           $javacStepContent = @'
           $ErrorActionPreference = "Stop"
+          $root = $env:GITHUB_WORKSPACE
           $shell = Join-Path $root "app"
           $build = Join-Path $root "build"
           $javaHome = $env:JAVA_HOME
@@ -65,6 +66,7 @@ jobs:
           $rsp = Join-Path $build "javac_args.txt"
           $log = Join-Path $build "javac.log"
 
+          # 收集所有 .java 源文件
           $sources = @()
           if (Test-Path $srcDir) {
               $sources += Get-ChildItem $srcDir -Recurse -Filter *.java | ForEach-Object { $_.FullName }
@@ -77,7 +79,22 @@ jobs:
               throw "javac: no source files found"
           }
 
-          [System.IO.File]::WriteAllLines($rsp, @($sources | ForEach-Object { "`"$_`"" }), [System.Text.UTF8Encoding]::new($false))
+          # 构建 javac 参数文件（包含必要的编码、版本和目标平台类路径）
+          $argsList = @(
+              "-encoding", "UTF-8",
+              "-source", "1.8",
+              "-target", "1.8",
+              "-classpath", "$androidJar",
+              "-d", "$outDir"
+          )
+
+          foreach ($s in $sources) {
+              $argsList += "`"$s`""
+          }
+
+          [System.IO.File]::WriteAllLines($rsp, $argsList, [System.Text.UTF8Encoding]::new($false))
+
+          # 启动 javac 进程
           $psInfo = New-Object System.Diagnostics.ProcessStartInfo
           $psInfo.FileName = Join-Path $javaHome "bin\javac.exe"
           $psInfo.Arguments = "@`"$rsp`""
