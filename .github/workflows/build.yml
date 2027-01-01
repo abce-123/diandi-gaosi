@@ -1,0 +1,53 @@
+name: Build APK
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        continue-on-error: true
+        run: |
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          sdkmanager "platforms;android-36.1" "build-tools;36.1.0"
+
+      - name: Auto patch paths and Build APK
+        shell: pwsh
+        run: |
+          $sdkPath = $env:ANDROID_HOME
+          $javaPath = $env:JAVA_HOME
+          $btDir = (Get-ChildItem "$sdkPath\build-tools" | Sort-Object Name -Descending | Select-Object -First 1).FullName
+          $platDir = (Get-ChildItem "$sdkPath\platforms" | Sort-Object Name -Descending | Select-Object -First 1).FullName
+          $jarPath = "$platDir\android.jar"
+
+          Write-Host "SDK: $sdkPath"
+          Write-Host "BT: $btDir"
+          Write-Host "JAR: $jarPath"
+          Write-Host "JAVA: $javaPath"
+
+          $content = Get-Content .\build.ps1 -Raw
+          $content = $content -replace '(?m)^\s*\$root\s*=.*$', "`$root = '$($PWD.Path)'"
+          $content = $content -replace '(?m)^\s*\$sdk\s*=.*$', "`$sdk = '$sdkPath'"
+          $content = $content -replace '(?m)^\s*\$bt\s*=.*$', "`$bt = '$btDir'"
+          $content = $content -replace '(?m)^\s*\$androidJar\s*=.*$', "`$androidJar = '$jarPath'"
+          $content = $content -replace '(?m)^\s*\$javaHome\s*=.*$', "`$javaHome = '$javaPath'"
+          Set-Content .\build.ps1 -Value $content -Encoding UTF8
+
+          .\build.ps1 -Abi arm64-v8a
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: diandi-gaosi-apk
+          path: dist/*.apk
