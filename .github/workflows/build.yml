@@ -13,14 +13,13 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
+      # 不再使用已损坏的 setup-android，直接使用 runner 预装的 SDK
       - name: Install SDK packages
-        continue-on-error: true
+        shell: pwsh
         run: |
-          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
-          sdkmanager "platforms;android-36.1" "build-tools;36.1.0"
+          $sdkmanager = "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat"
+          & $sdkmanager --licenses
+          & $sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Auto patch paths and Build APK
         shell: pwsh
